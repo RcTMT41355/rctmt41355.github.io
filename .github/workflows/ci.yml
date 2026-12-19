@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify required files exist
+        run: |
+          missing=0
+          for f in index.html app.js app.css font.css sw.js manifest.webmanifest LICENSE README.md \
+                   fonts/nabd-arabic.woff2 fonts/OFL.txt icon.svg .nojekyll \
+                   icons/icon-192x192.png icons/icon-512x512.png icons/apple-touch-icon.png; do
+            if [ ! -f "$f" ]; then echo "::error::missing $f"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Secret scan
+        run: |
+          if grep -rniE '(api[_-]?key|client[_-]?secret|password|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20})' \
+             --include='*.js' --include='*.html' --include='*.css' --include='*.mjs' . ; then
+            echo "::error::possible secret committed"; exit 1
+          fi
+          echo "no secrets found"
+
+      - name: Tests — manifest, size budgets, a11y, security, service worker, helpers
+        run: node --test tests/helpers.test.mjs tests/manifest.test.mjs tests/sw-shell.test.mjs
+
+  lighthouse:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Stage the site exactly as Pages serves it
+        run: |
+          mkdir -p _site
+          cp -r index.html app.js app.css font.css sw.js manifest.webmanifest \
+                icon.svg .nojekyll fonts icons _site/
+
+      - name: Lighthouse CI
+        run: |
+          npm install -g @lhci/cli@0.14.x
+          lhci autorun --config=lighthouserc.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lighthouse-report
+          path: lighthouse-reports/
+          if-no-files-found: error
+          retention-days: 14
