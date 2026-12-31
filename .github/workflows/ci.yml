@@ -36,7 +36,7 @@ jobs:
           echo "no secrets found"
 
       - name: Tests — manifest, size budgets, a11y, security, service worker, helpers
-        run: node --test tests/helpers.test.mjs tests/manifest.test.mjs tests/sw-shell.test.mjs
+        run: node --test tests/helpers.test.mjs tests/manifest.test.mjs tests/sw-shell.test.mjs tests/refused-upload.test.mjs
 
   lighthouse:
     needs: verify
