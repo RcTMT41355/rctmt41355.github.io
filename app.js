@@ -39,7 +39,7 @@ const TH = {
   game: { ex: { p: 40, j: 10, b: 30, d: 10 }, ok: { p: 80, j: 20, b: 100, d: 3 } },
   jit: [5, 15, 30], bloat: [30, 100], stab: [10, 25]
 };
-const GRADE = { 3: ['ممتاز', 'gr', '#22c55e'], 2: ['جيد', 'am', '#f59e0b'], 1: ['ضعيف', 'rd', '#ef4444'] };
+const GRADE = { 3: ['ممتاز', 'gr', 'var(--ok)'], 2: ['جيد', 'am', 'var(--warn)'], 1: ['ضعيف', 'rd', 'var(--bad)'] };
 
 // رموز مراكز Cloudflare (رموز المطارات IATA) → أسماء المدن بالعربية
 const COLO = {
@@ -162,6 +162,7 @@ function runMeter(ctx, cfg, cap, onTick) {
   const m = { bytes: 0, samples: [], lives: [], series: [], start: performance.now(), live: 0, reason: 'time' };
   m.done = new Promise(resolve => {
     const timer = setInterval(() => {
+      if (m.refused) { clearInterval(timer); return resolve(); }
       const t = performance.now() - m.start;
       m.samples.push({ t, b: m.bytes });
       const past = m.samples.find(s => s.t >= t - 1000) || m.samples[0];
@@ -237,7 +238,7 @@ async function uploadPhase(ctx, cfg, onTick) {
       const size = chunk(), x = new XMLHttpRequest(); let last = 0; xhrs.add(x);
       x.open('POST', `${CF}/__up?r=${rnd()}`);
       x.upload.onprogress = e => { m.bytes += e.loaded - last; last = e.loaded; };
-      x.onload = () => { xhrs.delete(x); if (last < size) m.bytes += size - last; go(); };
+      x.onload = () => { xhrs.delete(x); if (x.status < 200 || x.status > 299) { m.refused = x.status; return resolve(); } if (last < size) m.bytes += size - last; go(); };
       x.onerror = () => { xhrs.delete(x); ctx.errors++; if (ctx.errors > 40) return resolve(); setTimeout(go, 250); };
       x.onabort = () => { xhrs.delete(x); resolve(); };
       x.send(makeBlob(size));
@@ -251,6 +252,7 @@ async function uploadPhase(ctx, cfg, onTick) {
   await m.done;
   stop = true; xhrs.forEach(x => x.abort());
   await Promise.race([Promise.allSettled(ws), sleep(1500)]);
+  if (m.refused) { await loaded; throw new Error('upload-refused ' + m.refused); } // بايتات رفضها الخادم ليست سرعة رفع
   const res = m.finish(); res.loaded = await loaded; res.streams = maxN;
   return res;
 }
@@ -291,14 +293,14 @@ function chartSVG(down, up, W, H, dur) {
   const max = Math.max(1, ...all) * 1.12;
   const X = t => (t / dur) * W, Y = v => H - 4 - (v / max) * (H - 10);
   const path = s => s.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
-  let g = `<defs><linearGradient id="ga${H}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b6cff" stop-opacity=".28"/><stop offset="1" stop-color="#2b6cff" stop-opacity="0"/></linearGradient></defs>`;
-  g += `<g class="grid" stroke="#eef1f6"><line x1="0" y1="${H * .3}" x2="${W}" y2="${H * .3}"/><line x1="0" y1="${H * .62}" x2="${W}" y2="${H * .62}"/></g>`;
+  let g = `<defs><linearGradient id="ga${H}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--brand)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--brand)" stop-opacity="0"/></linearGradient></defs>`;
+  g += `<g class="grid"><line x1="0" y1="${H * .3}" x2="${W}" y2="${H * .3}"/><line x1="0" y1="${H * .62}" x2="${W}" y2="${H * .62}"/></g>`;
   if (down.length > 1) {
     const d = path(down);
     g += `<path d="${d} L${X(down[down.length - 1][0]).toFixed(1)} ${H} L${X(down[0][0]).toFixed(1)} ${H}Z" fill="url(#ga${H})"/>`;
-    g += `<path d="${d}" fill="none" stroke="#2b6cff" stroke-width="2.4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+    g += `<path d="${d}" fill="none" style="stroke:var(--brand)" stroke-width="2.4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
   }
-  if (up.length > 1) g += `<path d="${path(up)}" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  if (up.length > 1) g += `<path d="${path(up)}" fill="none" style="stroke:var(--upload)" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
   return g;
 }
 
@@ -311,16 +313,16 @@ function renderQuality(r) {
   if (!r) { ['qJit', 'qStab', 'qBd', 'qBu'].forEach(id => qCard(id, '—', '', '', 0, 'transparent')); return; }
   if (num(r.jitter)) {
     const g = gradeJit(r.jitter);
-    const [l, c, col] = g === 3 ? ['ممتاز', 'gr', '#22c55e'] : g === 2 ? ['جيد', 'gr', '#84cc16'] : g === 1.5 ? ['متوسط', 'am', '#f59e0b'] : ['ضعيف', 'rd', '#ef4444'];
+    const [l, c, col] = g === 3 ? ['ممتاز', 'gr', 'var(--ok)'] : g === 2 ? ['جيد', 'gr', 'var(--ok)'] : g === 1.5 ? ['متوسط', 'am', 'var(--warn)'] : ['ضعيف', 'rd', 'var(--bad)'];
     qCard('qJit', fmtMs(r.jitter) + ' ms', l, c, Math.max(8, 100 - r.jitter * 2.5), col);
   }
   if (num(r.stab)) {
-    const [l, c, col] = r.stab <= TH.stab[0] ? ['ممتاز', 'gr', '#22c55e'] : r.stab <= TH.stab[1] ? ['جيد', 'am', '#f59e0b'] : ['متذبذب', 'rd', '#ef4444'];
+    const [l, c, col] = r.stab <= TH.stab[0] ? ['ممتاز', 'gr', 'var(--ok)'] : r.stab <= TH.stab[1] ? ['جيد', 'am', 'var(--warn)'] : ['متذبذب', 'rd', 'var(--bad)'];
     qCard('qStab', '±' + Math.round(r.stab) + ' %', l, c, Math.max(8, 100 - r.stab * 2), col);
   }
   const bl = (id, v) => {
     if (!num(v)) return qCard(id, '—', 'غير متاح', 'muted', 0, 'transparent');
-    const [l, c, col] = v <= TH.bloat[0] ? ['ممتاز', 'gr', '#22c55e'] : v <= TH.bloat[1] ? ['متوسط', 'am', '#f59e0b'] : ['سيئ', 'rd', '#ef4444'];
+    const [l, c, col] = v <= TH.bloat[0] ? ['ممتاز', 'gr', 'var(--ok)'] : v <= TH.bloat[1] ? ['متوسط', 'am', 'var(--warn)'] : ['سيئ', 'rd', 'var(--bad)'];
     qCard(id, '+' + Math.round(v) + ' ms', l, c, Math.max(8, 100 - v / 2), col);
   };
   if ('bloatDown' in r) bl('qBd', r.bloatDown);
@@ -394,7 +396,7 @@ async function runTest() {
     setTimeout(() => { if (!running) go('result'); }, 900);
   } catch (e) {
     if (ctx.cancelled) { setTag('أُوقف الاختبار'); }
-    else { console.warn('test failed', e); setTag('تعذّر إكمال الاختبار', 'err'); toast('تعذّر الاتصال بخادم القياس. تحقق من الإنترنت وحاول مجدداً.'); }
+    else { console.warn('test failed', e); setTag('تعذّر إكمال الاختبار', 'err'); toast(/^upload-refused/.test(e.message) ? 'رفض خادم القياس اختبار الرفع. حاول بعد قليل.' : 'تعذّر الاتصال بخادم القياس. تحقق من الإنترنت وحاول مجدداً.'); }
   } finally {
     ctx.aborts.forEach(a => { try { a.abort(); } catch (e) { } });
     try { wake && wake.release(); } catch (e) { }
@@ -439,10 +441,10 @@ function renderMon(m = mon, done = false) {
   $('#monProg').textContent = (done ? `انتهت · ${m.n} طلب` : `${m.n} / 60 ثانية`) + (v.length ? ` · أعلى المحور ${Math.round(Math.max(20, ...v) * 1.15)} ms` : '');
   const s = m.series || [], W = 330, H = 90;
   const max = Math.max(20, ...v) * 1.15, X = i => (i / 59) * W, Y = x => H - 4 - (x / max) * (H - 12);
-  let g = `<g class="grid" stroke="#eef1f6"><line x1="0" y1="${H * .33}" x2="${W}" y2="${H * .33}"/><line x1="0" y1="${H * .66}" x2="${W}" y2="${H * .66}"/></g>`;
+  let g = `<g class="grid"><line x1="0" y1="${H * .33}" x2="${W}" y2="${H * .33}"/><line x1="0" y1="${H * .66}" x2="${W}" y2="${H * .66}"/></g>`;
   let d = '', pen = false;
-  s.forEach(([i, x]) => { if (x == null) { pen = false; g += `<line x1="${X(i)}" y1="0" x2="${X(i)}" y2="${H}" stroke="#ef4444" stroke-width="2" stroke-opacity=".55" vector-effect="non-scaling-stroke"/>`; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(x).toFixed(1); pen = true; });
-  if (d) g += `<path d="${d}" fill="none" stroke="#2b6cff" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  s.forEach(([i, x]) => { if (x == null) { pen = false; g += `<line x1="${X(i)}" y1="0" x2="${X(i)}" y2="${H}" style="stroke:var(--bad)" stroke-width="2" stroke-opacity=".55" vector-effect="non-scaling-stroke"/>`; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(x).toFixed(1); pen = true; });
+  if (d) g += `<path d="${d}" fill="none" style="stroke:var(--brand)" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
   $('#monChart').innerHTML = g;
 }
 
@@ -495,7 +497,7 @@ function renderResult() {
   $('#hist').classList.toggle('hidden', !hist.length);
   if (current) {
     const r = current, ev = evaluate(r), [gl, gc, col] = GRADE[ev.overall];
-    $('#ringArc').setAttribute('stroke', col);
+    $('#ringArc').style.stroke = col;
     $('#ringArc').setAttribute('stroke-dasharray', `${[0, 0.36, 0.66, 0.9][ev.overall] * 219.9} 220`);
     const rt = $('#ringTxt'); rt.textContent = gl; rt.className = gc;
     $('#rHead').textContent = ev.head; $('#rAdv').textContent = ev.adv;
@@ -518,7 +520,7 @@ function renderResult() {
   $('#showAll').classList.toggle('hidden', hist.length <= 5);
   $('#hist').innerHTML = list.map(h => {
     const prev = hist[hist.indexOf(h) + 1], t = trend(h, prev, 'down');
-    return `<button class="it${current && h.t === current.t ? ' sel' : ''}" data-t="${h.t}"><div class="badge">${h.conn === 'خلوي' ? '◎' : '⌁'}</div><div class="m"><div class="a">${h.conn ? esc(h.conn) + ' · ' : ''}${h.colo ? 'خادم ' + esc(COLO[h.colo] || h.colo) : 'اختبار'}${h.ipv ? ' · IPv' + h.ipv : ''}</div><div class="b">${fmtWhen(h.t)}${MODES[h.mode] ? ' · ' + MODES[h.mode].name : ''}</div></div><div class="r">${t ? `<span class="tr ${t.cls}">${t.txt}</span>` : ''}${fmtS(h.down)} ↓<small>${fmtS(h.up)} ↑ · ${fmtMs(h.ping)}ms</small></div></button>`;
+    return `<button class="it${current && h.t === current.t ? ' sel' : ''}" data-t="${Number(h.t) || 0}"><div class="badge">${h.conn === 'خلوي' ? '◎' : '⌁'}</div><div class="m"><div class="a">${h.conn ? esc(h.conn) + ' · ' : ''}${h.colo ? 'خادم ' + esc(COLO[h.colo] || h.colo) : 'اختبار'}${h.ipv ? ' · IPv' + esc(h.ipv) : ''}</div><div class="b">${fmtWhen(h.t)}${MODES[h.mode] ? ' · ' + MODES[h.mode].name : ''}</div></div><div class="r">${t ? `<span class="tr ${t.cls}">${t.txt}</span>` : ''}${fmtS(h.down)} ↓<small>${fmtS(h.up)} ↑ · ${fmtMs(h.ping)}ms</small></div></button>`;
   }).join('');
 }
 function loadHist() { try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch (e) { return []; } }

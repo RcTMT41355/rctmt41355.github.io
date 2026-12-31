@@ -14,3 +14,39 @@
 - شاشة الشبكة: خادم القياس، IP العام (مخفي افتراضياً)، فحص توفر IPv4 و IPv6، HTTP/TLS، ومراقب استجابة لمدة 60 ثانية.
 - السجل: مقارنة بالاختبار السابق وحذف نتيجة مفردة.
 - وضع داكن يتبع النظام.
+
+## الإصدار 2.1 — تحسينات البنية والأداء
+- **فصل الأصول:** الخط والأيقونات كانت مضمّنة base64 داخل `font.css` و`manifest.webmanifest` و`index.html`. أصبحت ملفات حقيقية في `fonts/` و`icons/` ويحمّل المتصفح المطلوب فقط.
+- **إمكانية الوصول:** أُلغي `user-scalable=no` و`maximum-scale=1` من الـ viewport — التكبير مسموح الآن (معيار WCAG 2.1 رقم 1.4.4).
+- **تحصين:** كل القيم الخارجية كانت محيّدة بدالة `esc()`؛ أُضيف تحييد لقيمتين مصدرهما `localStorage`.
+- **ترخيص:** MIT للكود، والخط يبقى تحت SIL OFL 1.1 (`fonts/OFL.txt`).
+- **CI:** `.github/workflows/ci.yml` يفحص وجود الملفات، صحة الـ manifest، سقف أحجام يمنع عودة الأصول المضمّنة، التكبير، الأسرار و`eval`، وتطابق قائمة الـ Service Worker.
+- **اختبارات:** `tests/` — 9 اختبارات على الدوال النقية (median, clamp, fmtS, fmtMs, fmtMB, ltr, esc) تُقرأ من `app.js` المنشور نفسه.
+
+### بنية الملفات
+```
+index.html  app.js  app.css  font.css  sw.js  manifest.webmanifest  icon.svg
+fonts/   nabd-arabic.woff2 · OFL.txt
+icons/   icon-192x192.png · icon-512x512.png · apple-touch-icon.png
+tests/   helpers.test.mjs · sw-shell.test.mjs
+.github/workflows/ci.yml
+```
+
+### التشغيل محليًا
+أي خادم ساكن يكفي (الـ Service Worker يحتاج `http://localhost` أو HTTPS):
+```
+npx serve .
+```
+
+## الأداء — مقيس لا مُقدَّر
+Lighthouse على الموقع كما يخدمه Pages بالضبط، 3 جولات، الوسيط:
+
+| الفئة | النتيجة | | المقياس | القيمة |
+|-------|---------|-|---------|--------|
+| الأداء | **100** | | First Contentful Paint | **533 ms** |
+| إمكانية الوصول | **100** | | Largest Contentful Paint | **724 ms** |
+| أفضل الممارسات | **100** | | Total Blocking Time | **0 ms** |
+| SEO | **100** | | Cumulative Layout Shift | **0** |
+| | | | الوزن الكلي | **323 KB** |
+
+`lighthouserc.json` يُفشل البناء لو نزلت إمكانية الوصول أو أفضل الممارسات أو SEO عن 100، أو الأداء عن 95، أو تجاوز LCP 2.2 ث أو الوزن 400 KB. التقارير تبقى محليًا (`filesystem`) ولا تُرفع لأي تخزين عام.
