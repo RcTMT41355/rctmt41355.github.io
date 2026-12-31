@@ -162,6 +162,7 @@ function runMeter(ctx, cfg, cap, onTick) {
   const m = { bytes: 0, samples: [], lives: [], series: [], start: performance.now(), live: 0, reason: 'time' };
   m.done = new Promise(resolve => {
     const timer = setInterval(() => {
+      if (m.refused) { clearInterval(timer); return resolve(); }
       const t = performance.now() - m.start;
       m.samples.push({ t, b: m.bytes });
       const past = m.samples.find(s => s.t >= t - 1000) || m.samples[0];
@@ -237,7 +238,7 @@ async function uploadPhase(ctx, cfg, onTick) {
       const size = chunk(), x = new XMLHttpRequest(); let last = 0; xhrs.add(x);
       x.open('POST', `${CF}/__up?r=${rnd()}`);
       x.upload.onprogress = e => { m.bytes += e.loaded - last; last = e.loaded; };
-      x.onload = () => { xhrs.delete(x); if (last < size) m.bytes += size - last; go(); };
+      x.onload = () => { xhrs.delete(x); if (x.status < 200 || x.status > 299) { m.refused = x.status; return resolve(); } if (last < size) m.bytes += size - last; go(); };
       x.onerror = () => { xhrs.delete(x); ctx.errors++; if (ctx.errors > 40) return resolve(); setTimeout(go, 250); };
       x.onabort = () => { xhrs.delete(x); resolve(); };
       x.send(makeBlob(size));
@@ -251,6 +252,7 @@ async function uploadPhase(ctx, cfg, onTick) {
   await m.done;
   stop = true; xhrs.forEach(x => x.abort());
   await Promise.race([Promise.allSettled(ws), sleep(1500)]);
+  if (m.refused) { await loaded; throw new Error('upload-refused ' + m.refused); } // بايتات رفضها الخادم ليست سرعة رفع
   const res = m.finish(); res.loaded = await loaded; res.streams = maxN;
   return res;
 }
@@ -394,7 +396,7 @@ async function runTest() {
     setTimeout(() => { if (!running) go('result'); }, 900);
   } catch (e) {
     if (ctx.cancelled) { setTag('أُوقف الاختبار'); }
-    else { console.warn('test failed', e); setTag('تعذّر إكمال الاختبار', 'err'); toast('تعذّر الاتصال بخادم القياس. تحقق من الإنترنت وحاول مجدداً.'); }
+    else { console.warn('test failed', e); setTag('تعذّر إكمال الاختبار', 'err'); toast(/^upload-refused/.test(e.message) ? 'رفض خادم القياس اختبار الرفع. حاول بعد قليل.' : 'تعذّر الاتصال بخادم القياس. تحقق من الإنترنت وحاول مجدداً.'); }
   } finally {
     ctx.aborts.forEach(a => { try { a.abort(); } catch (e) { } });
     try { wake && wake.release(); } catch (e) { }
